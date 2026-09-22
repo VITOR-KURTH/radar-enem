@@ -18,14 +18,17 @@ def home():
     return jsonify({
         "projeto": "Radar ENEM",
         "disciplina": "Computacao em Nuvem",
-        "status": "online"
+        "status": "online",
+        "versao": "v3",
+        "mensagem": "Nova versão do Radar ENEM em execução"
     })
 
 
 @app.route("/health")
 def health():
     return jsonify({
-        "status": "healthy"
+        "status": "healthy",
+        "versao": "v3"
     })
 
 
