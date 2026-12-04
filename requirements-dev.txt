@@ -1,0 +1,4 @@
+# Ferramentas de teste: ficam fora da imagem de produção.
+# O Locust roda pela imagem oficial locustio/locust (profile "testes" do compose).
+-r requirements.txt
+locust

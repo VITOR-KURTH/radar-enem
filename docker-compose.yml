@@ -1,31 +1,106 @@
-services:
-  web_app:
-    build: .
-    container_name: radar-web
-    ports:
-      - "5000:5000"
-    environment:
-      - PORT=5000
-      - CALCULADORA_URL=http://host.docker.internal:8000/api/CalculaNota
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
-    sysctls:
-      - net.ipv4.ip_local_port_range=1024 65535
-      - net.ipv4.tcp_tw_reuse=1
-    networks:
-      - radar_network
+# Radar ENEM — Incrementos 4 e 5 (rede, segurança e observabilidade)
+#
+#  internet ──► proxy (8080, ÚNICA porta publicada)
+#                 │  frontend-net
+#                 ▼
+#               web_app (Flask/gunicorn) ── backend-net (internal) ──► calculadora (FastAPI)
+#                                                                  └─► db (PostgreSQL)
+#
+# Segredos vêm do arquivo .env (fora do Git). Modelo: .env.example
+name: radar-enem
 
+x-hardening: &hardening
+  read_only: true                 # sistema de arquivos somente leitura
+  tmpfs: ["/tmp"]
+  cap_drop: ["ALL"]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+
+services:
+  proxy:
+    image: nginx:1.27-alpine
+    container_name: radar-proxy
+    ports:
+      - "8080:80"                 # ponto de entrada público (na nuvem: LB/HTTPS na frente)
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    networks: [frontend-net]
+    depends_on: [web_app]
+    mem_limit: 64m
+    cpus: 0.5
+    restart: unless-stopped
+
+  web_app:
+    <<: *hardening
+    build: .
+    image: radar-enem-web:v4
+    container_name: radar-web
+    env_file: .env                # APP_VERSION, LOG_LEVEL, WEB_CONCURRENCY, CALCULADORA_URL, DATABASE_URL
+    expose: ["5000"]              # sem "ports:": só o proxy alcança
+    networks: [frontend-net, backend-net]
+    depends_on:
+      db:
+        condition: service_healthy
+      calculadora:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/health', timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    mem_limit: 256m
+    cpus: 1.0
+
+  calculadora:
+    <<: *hardening
+    image: radar-enem-web:v4      # mesma imagem, outro processo
+    container_name: radar-calculadora
+    command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+    expose: ["8000"]
+    networks: [backend-net]       # rede interna: sem rota para a internet
+    mem_limit: 128m
+    cpus: 0.5
+
+  db:
+    image: postgres:16-alpine
+    container_name: radar-db
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?defina no .env}
+      POSTGRES_USER: ${POSTGRES_USER:?defina no .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina no .env}
+      RADAR_APP_DB_USER: ${RADAR_APP_DB_USER:?defina no .env}
+      RADAR_APP_DB_PASSWORD: ${RADAR_APP_DB_PASSWORD:?defina no .env}
+    volumes:
+      - radar-pgdata:/var/lib/postgresql/data
+      - ./db/init:/docker-entrypoint-initdb.d:ro
+    networks: [backend-net]       # sem "ports:": 5432 nunca é publicada no host
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    mem_limit: 256m
+    cpus: 0.5
+    restart: unless-stopped
+
+  # Ferramenta de teste: só sobe com  docker compose --profile testes up
   locust_tester:
     image: locustio/locust
     container_name: radar-locust
+    profiles: ["testes"]
     ports:
-      - "8089:8089"
+      - "127.0.0.1:8089:8089"     # só no loopback
     volumes:
-      - ./locustfile.py:/mnt/locust/locustfile.py
-    command: -f /mnt/locust/locustfile.py
-    networks:
-      - radar_network
+      - ./locustfile.py:/mnt/locust/locustfile.py:ro
+    command: -f /mnt/locust/locustfile.py --host http://web_app:5000
+    networks: [frontend-net]
 
 networks:
-  radar_network:
+  frontend-net:
     driver: bridge
+  backend-net:
+    driver: bridge
+    internal: true                # sem saída para a internet e sem acesso a partir do host
+
+volumes:
+  radar-pgdata:

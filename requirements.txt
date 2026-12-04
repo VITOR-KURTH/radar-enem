@@ -1,7 +1,8 @@
+# Dependências da imagem de produção (web + calculadora)
 Flask>=3.0,<4.0
 requests
 gunicorn
 fastapi
 uvicorn
 pydantic
-locust
+psycopg[binary]>=3.2,<4
