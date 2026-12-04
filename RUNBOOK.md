@@ -4,300 +4,220 @@
 
 O Radar ENEM é uma aplicação desenvolvida para a disciplina de Computação em Nuvem.
 
-O serviço principal executado em Docker é uma aplicação Flask responsável por disponibilizar os endpoints do Radar ENEM, incluindo o endpoint `/health`, utilizado para verificar se a aplicação está funcionando corretamente.
+A partir da versão v4 o ambiente sobe com Docker Compose e tem quatro serviços:
 
-A aplicação é executada no container Docker chamado `radar-enem`.
+| Container | Função |
+|---|---|
+| `radar-proxy` | nginx, único ponto de entrada público (porta 8080) |
+| `radar-web` | aplicação Flask servida pelo gunicorn (endpoints do Radar ENEM, incluindo `/health`) |
+| `radar-calculadora` | API FastAPI que calcula a nota de corte (interna) |
+| `radar-db` | PostgreSQL 16 com a camada `analytics` (interno) |
+
+Detalhes de rede, IAM e segredos: `docs/SEGURANCA_IAM.md`. Custos: `docs/FINOPS.md`.
 
 ---
 
 ## 2. Pré-requisitos
 
-Para executar o Radar ENEM, é necessário ter:
+- Docker e Docker Compose instalados (`docker --version`, `docker compose version`);
+- os arquivos do projeto disponíveis localmente;
+- o arquivo `.env` preenchido (seção 3).
 
-- Docker instalado;
-- Os arquivos do projeto disponíveis localmente;
-- A imagem Docker da aplicação ou o arquivo `Dockerfile`.
+---
 
-Para verificar se o Docker está instalado:
+## 3. Configuração
+
+Toda configuração vem do arquivo `.env`, que **não** vai para o Git. Para criar:
 
 ```bash
-docker --version
+cp .env.example .env
+# preencher os valores (senhas fortes, ex.: openssl rand -hex 16)
+```
 
-Também é necessário possuir a imagem da versão que será executada. Para verificar as imagens disponíveis:
+| Variável | Uso |
+|---|---|
+| `APP_VERSION`, `AMBIENTE`, `LOG_LEVEL` | identificação e nível de log da aplicação |
+| `WEB_CONCURRENCY` | número de workers do gunicorn (padrão 2) |
+| `CALCULADORA_URL` | endereço interno da calculadora (`http://calculadora:8000/api/CalculaNota`) |
+| `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | administrador do banco (só Ops) |
+| `RADAR_APP_DB_USER`, `RADAR_APP_DB_PASSWORD`, `DATABASE_URL` | conta de serviço da aplicação, somente leitura |
 
-docker images
-3. Configuração
+Não devem ser armazenadas senhas, tokens, chaves de API ou outras credenciais diretamente no código-fonte. O hook de pre-commit bloqueia esse tipo de commit; ative-o uma vez por clone:
 
-A aplicação utiliza a variável de ambiente AMBIENTE para identificar o ambiente em que está sendo executada.
+```bash
+sh scripts/instalar-hooks.sh
+```
 
-Na execução do container, a variável pode ser definida da seguinte forma:
+---
 
--e AMBIENTE=producao
+## 4. Inicialização
 
-A aplicação utiliza essa variável para informar o ambiente atual.
+```bash
+docker compose up -d --build
+docker compose ps
+```
 
-O serviço também pode utilizar a variável CALCULADORA_URL para definir o endereço da calculadora utilizada pelo endpoint /exibir_nota.
+O banco é criado na primeira subida (script `db/init/01_radar.sh`). O `radar-web` só sobe depois que o banco responde ao health check.
 
-Exemplo:
+Para subir também o Locust (apenas na máquina local, porta 127.0.0.1:8089):
 
--e CALCULADORA_URL=http://host.docker.internal:8000/api/CalculaNota
+```bash
+docker compose --profile testes up -d
+```
 
-Não devem ser armazenadas senhas, tokens, chaves de API ou outras credenciais diretamente no código-fonte. Essas informações devem ser fornecidas por mecanismos apropriados, como variáveis de ambiente ou sistemas de gerenciamento de segredos.
+---
 
-4. Inicialização
+## 5. Health Check
 
-Para executar a versão atual do Radar ENEM utilizando a imagem radar-enem:v3:
+```bash
+curl -i http://localhost:8080/health
+```
 
-docker run -d \
-  --name radar-enem \
-  -p 5000:5000 \
-  -e AMBIENTE=producao \
-  radar-enem:v3
+Resposta esperada: `HTTP/1.1 200 OK` e
 
-Caso seja necessário utilizar a calculadora da aplicação, a variável CALCULADORA_URL pode ser informada:
+```json
+{"status": "healthy", "versao": "v4"}
+```
 
-docker run -d \
-  --name radar-enem \
-  -p 5000:5000 \
-  -e AMBIENTE=producao \
-  -e CALCULADORA_URL=http://host.docker.internal:8000/api/CalculaNota \
-  radar-enem:v3
-Explicação dos parâmetros
-docker run cria e inicia um novo container;
--d executa o container em segundo plano;
---name radar-enem define o nome do container;
--p 5000:5000 conecta a porta 5000 do computador à porta 5000 do container;
--e AMBIENTE=producao define o ambiente da aplicação;
--e CALCULADORA_URL=... define o endereço da calculadora, quando necessário;
-radar-enem:v3 indica a imagem e a versão que serão utilizadas.
+O `radar-web` também tem health check no compose (a cada 15 s). `docker ps` mostra `(healthy)` ou `(unhealthy)`.
 
-Após iniciar o serviço, verificar se o container está em execução:
+---
 
-docker ps
-5. Health Check
+## 6. Logs
 
-O health check é utilizado para verificar se a aplicação está respondendo corretamente.
+Todos os containers escrevem no stdout:
 
-O endpoint utilizado é:
+```bash
+docker logs --tail 50 radar-web     # access log do gunicorn (status e tempo) + erros da aplicação
+docker logs --tail 50 radar-proxy   # access log do nginx (rt=tempo total, ups=status do backend) + erros de upstream
+docker logs -f radar-web            # tempo real
+```
 
-http://localhost:5000/health
+Formato do access log do `radar-web`: `ip "método rota" status bytes tempo_em_segundos`.
+Erros da aplicação aparecem como `ERROR [radar-web] ...` com stack trace.
 
-Para realizar a verificação:
+Em caso de incidente, os logs devem ser analisados **antes** de reiniciar ou recriar o container.
 
-curl http://localhost:5000/health
+---
 
-A resposta esperada é:
+## 7. Monitoramento
 
-{
-    "status": "healthy"
-}
+```bash
+docker stats radar-proxy radar-web radar-db radar-calculadora
+python3 scripts/teste_carga_obs.py          # rajada mista: 2xx/4xx/5xx, média e p95
+sh scripts/monitor_health.sh                # checa /health a cada 5 s e alerta após 3 falhas
+```
 
-Uma resposta com o status healthy indica que a aplicação está em execução e respondeu corretamente à requisição.
+Referência medida em 04/12/2026 (200 req / 10 threads): 160 respostas 2xx, 40 respostas 4xx, 0 respostas 5xx; média 42 ms, p95 289 ms. `radar-web` em repouso: 0,03% CPU / 71 MiB; sob carga sustentada: 81% de 1 vCPU / 100 MiB.
 
-O endpoint principal também pode ser utilizado para verificar informações da aplicação:
+---
 
-curl http://localhost:5000/
+## 8. Recuperação
 
-Na versão v3, a resposta deve identificar a nova versão da aplicação, caso a alteração de identificação de versão tenha sido realizada.
+Antes de qualquer ação, coletar evidências:
 
-6. Logs
-
-Os logs permitem verificar o comportamento da aplicação e são importantes para identificar erros ou problemas durante a execução.
-
-Para consultar os logs do container:
-
-docker logs radar-enem
-
-Para acompanhar os logs em tempo real:
-
-docker logs -f radar-enem
-
-Os logs podem apresentar informações como:
-
-inicialização da aplicação;
-endereço e porta em que o serviço está executando;
-requisições recebidas;
-códigos de resposta HTTP;
-mensagens de erro.
-
-Em caso de incidente, os logs devem ser analisados antes de reiniciar ou recriar o container, quando possível.
-
-7. Monitoramento
-
-O consumo de recursos do container pode ser acompanhado utilizando:
-
-docker stats radar-enem
-
-Esse comando apresenta informações sobre o funcionamento do container, incluindo:
-
-uso de CPU;
-uso de memória;
-limite de memória;
-tráfego de rede;
-quantidade de processos.
-
-O monitoramento permite identificar situações como consumo excessivo de CPU ou memória e auxilia na investigação de problemas de desempenho.
-
-8. Recuperação
-
-Caso o Radar ENEM apresente uma falha, primeiro deve-se verificar se o container está em execução:
-
-docker ps
-
-Caso o container não esteja sendo executado, consultar também os containers parados:
-
+```bash
+curl -i http://localhost:8080/health
 docker ps -a
+docker inspect --format '{{.State.Status}} | Paused={{.State.Paused}} | OOM={{.State.OOMKilled}} | Exit={{.State.ExitCode}}' radar-web
+docker logs --tail 30 radar-web
+docker logs --tail 30 radar-proxy
+```
 
-Antes de realizar uma recuperação, devem ser analisadas as informações disponíveis para tentar identificar a causa do problema:
+Depois identificar a falha pela assinatura (testadas em 04/12/2026):
 
-docker ps -a
-docker logs radar-enem
-docker inspect radar-enem
-docker stats radar-enem
+| Sintoma no `/health` | Evidência | Causa | Recuperação |
+|---|---|---|---|
+| 502 imediato | proxy: `web_app could not be resolved`; `radar-web` running, só na `backend-net` | backend desconectado da rede frontal | `docker network connect --alias web_app radar-enem_frontend-net radar-web` |
+| 504 após 5 s | proxy: `upstream timed out`; `Paused=true`, CPU 0% | container congelado (pause) | `docker unpause radar-web` |
+| 502 imediato | `Exited (0)`, log `Handling signal: term` | container parado | `docker start radar-web` |
+| container reiniciando ou `Exited (137)` | `OOM=true`, `Exit=137` | falta de memória | aumentar `mem_limit` ou reduzir `WEB_CONCURRENCY`, depois `docker compose up -d web_app` |
 
-Se o container existir e estiver parado, ele pode ser iniciado novamente com:
+Atenção: `docker network connect` **sem** `--alias web_app` devolve o container à rede, mas o nome do serviço não volta a resolver e o proxy continua com 502.
 
-docker start radar-enem
+Validar sempre com `curl -i http://localhost:8080/health` (200) e `docker ps` (`healthy`). Registrar o incidente na seção 12.
 
-Depois da recuperação, verificar se o container está em execução:
+### Recriação
 
-docker ps
+Se o container não voltar com `start`/`unpause`:
 
-E realizar o health check:
+```bash
+docker compose up -d --force-recreate web_app
+```
 
-curl http://localhost:5000/health
+---
 
-A resposta esperada é:
+## 9. Atualização
 
-{
-    "status": "healthy"
-}
-Recriação do container
+```bash
+# 1. guardar a imagem atual para rollback (ANTES do build)
+docker tag radar-enem-web:v4 radar-enem-web:v4-anterior
+# 2. alterar o código e a versão (APP_VERSION no .env), construir e subir
+docker compose build web_app
+docker compose up -d web_app calculadora
+curl -i http://localhost:8080/health
+curl http://localhost:8080/
+```
 
-Se o container não puder ser recuperado apenas com docker start, ele pode ser removido e recriado utilizando a imagem correspondente:
+### Rollback
 
-docker rm radar-enem
+```bash
+docker tag radar-enem-web:v4-anterior radar-enem-web:v4
+docker compose up -d --force-recreate web_app calculadora
+curl -i http://localhost:8080/health
+```
 
-Depois:
+---
 
-docker run -d \
-  --name radar-enem \
-  -p 5000:5000 \
-  -e AMBIENTE=producao \
-  radar-enem:v3
+## 10. Portas
 
-Após a recriação, o endpoint /health deve ser utilizado para confirmar a recuperação do serviço.
+| Porta | Serviço | Publicada no host? |
+|---|---|---|
+| 8080 | `radar-proxy` (entrada pública) | sim |
+| 5000 | `radar-web` | não, só o proxy alcança |
+| 8000 | `radar-calculadora` | não, só na `backend-net` (interna) |
+| 5432 | `radar-db` | não, só na `backend-net` (interna) |
+| 8089 | Locust (profile `testes`) | só em 127.0.0.1 |
 
-9. Atualização
+Endpoints:
 
-Para atualizar o Radar ENEM, primeiro deve ser realizada uma alteração no código da aplicação.
+```
+GET  /                  -> informações do Radar ENEM
+GET  /health            -> verificação de saúde
+GET  /aluno/<nome>      -> saudação
+GET  /nota/<nota>       -> classificação da nota
+GET  /api/estatisticas  -> médias por área (camada analytics)
+POST /exibir_nota       -> consulta à calculadora ({"notas": [números]})
+```
 
-Depois, deve ser criada uma nova imagem Docker com uma identificação de versão própria.
+---
 
-Exemplo:
+## 11. Alertas
 
-docker build -t radar-enem:v3 .
+| Campo | Especificação |
+|---|---|
+| Métrica monitorada | disponibilidade do `GET /health` pela entrada pública (status HTTP e tempo de resposta) |
+| Limiar / gatilho e janela | 3 checagens seguidas com status diferente de 200 ou tempo > 2 s. Produção: checagem a cada 60 s (alerta em 3 min). Laboratório: a cada 5 s (alerta em 15 s) |
+| Impacto esperado no usuário | o estudante recebe 502/504 em todas as páginas e não consegue consultar nota nem estatísticas |
+| Ação de resposta imediata | 1) não reiniciar no escuro; 2) coletar `docker ps -a`, `docker inspect` (State) e `docker logs` do web e do proxy; 3) identificar a assinatura na tabela da seção 8; 4) aplicar a recuperação correspondente; 5) validar `/health` = 200 e `healthy`; 6) registrar causa raiz e MTTR na seção 12 |
 
-O comando cria a imagem radar-enem:v3 utilizando o Dockerfile e os arquivos do projeto.
+Implementação local: `sh scripts/monitor_health.sh [URL] [intervalo] [falhas]`. Na nuvem: CloudWatch Synthetics (ou Route 53 health check) no `/health`, com alarme SNS para o e-mail do Admin/Ops.
 
-Depois, o container da versão anterior deve ser parado:
+Alerta secundário (degradação): p95 > 500 ms ou mais de 5% de respostas 5xx por 5 minutos, calculado a partir do access log do proxy (`rt=` e `ups=`).
 
-docker stop radar-enem
+---
 
-Em seguida, o container pode ser removido:
+## 12. Registro de incidentes
 
-docker rm radar-enem
+### INC-001 — 04/12/2026 — Radar ENEM fora do ar (simulação de caos)
 
-A nova versão pode então ser executada:
-
-docker run -d \
-  --name radar-enem \
-  -p 5000:5000 \
-  -e AMBIENTE=producao \
-  radar-enem:v3
-
-Após a atualização, a nova versão deve ser validada:
-
-docker ps
-
-Verificação de saúde:
-
-curl http://localhost:5000/health
-
-Verificação da versão:
-
-curl http://localhost:5000/
-
-A validação deve confirmar que:
-
-o container está em execução;
-o endpoint /health está respondendo;
-a aplicação está funcionando;
-a nova versão está sendo executada.
-Rollback
-
-Caso a nova versão apresente problemas, é possível retornar para uma versão anterior que ainda esteja disponível no Docker.
-
-Por exemplo, para voltar da v3 para a v2:
-
-docker stop radar-enem
-docker rm radar-enem
-
-Depois, executar novamente utilizando a imagem anterior:
-
-docker run -d \
-  --name radar-enem \
-  -p 5000:5000 \
-  -e AMBIENTE=producao \
-  radar-enem:v2
-
-Após o rollback, o serviço deve ser validado novamente:
-
-docker ps
-
-E:
-
-curl http://localhost:5000/health
-
-O rollback permite restaurar uma versão anterior sem precisar reconstruí-la, desde que a imagem correspondente ainda esteja disponível.
-
-10. Portas
-Porta	Finalidade
-5000	Porta principal da aplicação Flask/Radar ENEM
-8000	Porta utilizada pelo serviço da calculadora durante os testes
-8089	Porta utilizada pela interface do Locust para testes de carga
-Porta 5000
-
-A porta 5000 é a principal porta de acesso ao Radar ENEM.
-
-Ela é publicada pelo Docker através de:
-
--p 5000:5000
-
-Isso permite acessar a aplicação através de:
-
-http://localhost:5000
-
-Os principais endpoints disponíveis são:
-
-GET /              -> informações do Radar ENEM
-GET /health        -> verificação de saúde
-GET /aluno/<nome>  -> informações do ambiente
-GET /nota/<nota>   -> classificação da nota
-POST /exibir_nota  -> consulta à calculadora
-Porta 8000
-
-A porta 8000 é utilizada pelo serviço da calculadora durante os testes.
-
-Esse serviço funciona como uma dependência da aplicação e, quando utilizado apenas internamente, não precisa ser exposto diretamente ao usuário final.
-
-O endpoint utilizado pela calculadora é:
-
-http://host.docker.internal:8000/api/CalculaNota
-Porta 8089
-
-A porta 8089 é utilizada pela interface web do Locust para testes de carga.
-
-O Locust é uma ferramenta utilizada para testar o comportamento da aplicação sob carga e não faz parte do serviço principal que deve ser disponibilizado ao usuário final.
-
-Por isso, em um ambiente real, o acesso à porta 8089 deve ser restrito à equipe responsável pelos testes e não exposto desnecessariamente ao público.
+| Item | Registro |
+|---|---|
+| Injeção | 19:05:19, falha sorteada por script e lacrada até o fim do diagnóstico |
+| Detecção | 19:05:25, `curl -i /health` → `504 Gateway Time-out` em 5,0 s |
+| Alerta do monitor | 19:05:39 (3 falhas seguidas) |
+| Evidências | `docker ps`: `radar-web Up (Paused)`; `docker inspect`: `paused \| Paused=true \| OOM=false \| Exit=0`; redes intactas; CPU 0%; proxy: `upstream timed out (110: Operation timed out) while reading response header`; `docker events`: `19:05:19 pause` |
+| Causa raiz | processo do `radar-web` congelado (`docker pause`, falha B) |
+| Recuperação | 19:05:46, `docker unpause radar-web` → `/health` 200 |
+| MTTR | 21 s da detecção à recuperação (27 s de indisponibilidade desde a injeção) |
+| Lições | o código HTTP sozinho não identifica a falha (502 e 504 têm mais de uma causa); o `docker network connect` precisa de `--alias web_app`; o nginx passou a reconsultar o DNS do Docker a cada 10 s |
