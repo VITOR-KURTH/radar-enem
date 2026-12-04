@@ -1,0 +1,13 @@
+.git
+.github
+.githooks
+.env
+.env.*
+*.sql
+.venv
+__pycache__
+resultados
+docs
+scripts
+*.png
+*.md

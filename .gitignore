@@ -1,4 +1,14 @@
 .venv/
 __pycache__/
+*.pyc
 resultados/*.log
 resultados/uvicorn.pid
+
+# Segredos e configuração local: nunca versionar
+.env
+.env.*
+!.env.example
+
+# Dumps de banco podem conter dados reais
+*.sql
+*.dump
