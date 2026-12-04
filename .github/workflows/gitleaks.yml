@@ -1,0 +1,19 @@
+# Segunda barreira: o hook local pode ser pulado com --no-verify,
+# então todo push e pull request também passa pelo gitleaks no GitHub.
+name: gitleaks
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0          # histórico completo
+      - name: Varredura de segredos (histórico inteiro)
+        run: |
+          docker run --rm -v "$PWD:/repo" zricethezav/gitleaks:latest \
+            detect --source=/repo --verbose --redact

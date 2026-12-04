@@ -1,0 +1,28 @@
+# Configuração do gitleaks do Radar ENEM: regras padrão + regras do projeto.
+# As regras padrão ignoram chaves de documentação da AWS (terminadas em EXAMPLE).
+# Para o projeto, QUALQUER valor atribuído a uma variável AWS_*/SECRET/TOKEN
+# no código é tratado como vazamento: credencial só entra pelo .env.
+title = "radar-enem"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "radar-aws-atribuicao"
+description = "Valor atribuído a variável AWS_* no código"
+regex = '''(?i)\baws_[a-z_]*\s*[:=]\s*["']?([A-Za-z0-9/+=]{16,})'''
+secretGroup = 1
+keywords = ["aws_"]
+
+[[rules]]
+id = "radar-uri-banco-com-senha"
+description = "URI de banco com usuário e senha embutidos"
+regex = '''(?i)\b(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis)://[^:\s/@]+:([^@\s]{4,})@'''
+secretGroup = 1
+keywords = ["postgres", "mysql", "mongodb", "redis"]
+
+# Placeholders de documentação (<senha>, ${VAR}, ***) não são segredos.
+[[allowlists]]
+description = "placeholders"
+regexTarget = "secret"
+regexes = ['''^<[^>]*>$''', '''^\$\{[A-Z_]+\}$''', '''^\*+$''']

@@ -1,0 +1,20 @@
+#!/bin/sh
+# Barreira shift-left: bloqueia o commit se houver segredo nos arquivos preparados (staged).
+# Instalação (uma vez por clone):  sh scripts/instalar-hooks.sh
+# Usa o gitleaks local se existir; senão, a imagem Docker oficial.
+RAIZ="$(git rev-parse --show-toplevel)"
+
+if command -v gitleaks >/dev/null 2>&1; then
+    gitleaks protect --staged --source "$RAIZ" --verbose --redact
+else
+    docker run --rm -v "$RAIZ:/repo" zricethezav/gitleaks:latest \
+        protect --staged --source=/repo --verbose --redact
+fi
+STATUS=$?
+
+if [ "$STATUS" -ne 0 ]; then
+    echo ""
+    echo "COMMIT BLOQUEADO: o gitleaks encontrou um possível segredo (ou não conseguiu rodar)."
+    echo "Remova a credencial, mova o valor para o .env e tente de novo."
+    exit 1
+fi
