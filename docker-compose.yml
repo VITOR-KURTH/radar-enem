@@ -58,7 +58,7 @@ services:
     command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
     expose: ["8000"]
     networks: [backend-net]       # rede interna: sem rota para a internet
-    mem_limit: 128m
+    mem_limit: 192m               # em repouso já usa ~96 MiB (75% de 128m): folga contra OOM
     cpus: 0.5
 
   db:
