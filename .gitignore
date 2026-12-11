@@ -12,3 +12,6 @@ resultados/uvicorn.pid
 # Dumps de banco podem conter dados reais
 *.sql
 *.dump
+
+# Backups gerados por scripts/backup.sh
+backups/
