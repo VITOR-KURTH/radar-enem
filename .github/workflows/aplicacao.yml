@@ -1,0 +1,36 @@
+# Testes da aplicação (aplicacao/). Os workflows que vieram dentro da pasta não rodam lá.
+name: aplicacao
+on:
+  push:
+    paths: ["aplicacao/**", ".github/workflows/aplicacao.yml"]
+  pull_request:
+    paths: ["aplicacao/**", ".github/workflows/aplicacao.yml"]
+permissions:
+  contents: read
+jobs:
+  api:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: aplicacao/panorama
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e '.[dev]'
+      - run: pytest --cov=backend/app --cov-fail-under=60
+      - run: ruff check backend
+  site:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: aplicacao/panorama/frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci
+      - run: npm run test:utils
+      - run: npm run build

@@ -1,0 +1,51 @@
+# Alerta operacional da produção, verificado por fora da rede do grupo.
+# 3 tentativas seguidas com falha -> o job falha e o GitHub avisa por e-mail.
+#
+# O site (estático) é verificado a cada 30 min. A API, só a cada 6 h: depois de ociosa, cada chamada
+# é uma partida fria que baixa 280 MiB do data lake. A cada 30 min seriam ~390 GiB por mês de saída
+# do Azure (~US$ 27), contra ~33 GiB (dentro da cota grátis) a cada 6 h.
+name: monitor-producao
+on:
+  schedule:                    # só roda na branch padrão
+    - cron: "*/30 * * * *"
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
+  push:
+    paths: [".github/workflows/monitor.yml"]
+permissions: {}
+env:
+  URL: https://panorama-enem.vercel.app
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Site responde 200 (3 tentativas, 10 s cada)
+        run: |
+          for i in 1 2 3; do
+            r=$(curl -s -o /dev/null -m 10 -w '%{http_code} %{time_total}' "$URL/" || true)
+            echo "$(date -u +%H:%M:%SZ) tentativa $i: HTTP ${r% *} em ${r#* }s"
+            [ "${r% *}" = "200" ] && exit 0
+            sleep 10
+          done
+          echo "::error::Radar ENEM: site indisponível (3 falhas seguidas)"
+          exit 1
+  api:
+    if: github.event.schedule != '*/30 * * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Health check com dados oficiais (3 tentativas, 30 s cada)
+        run: |
+          for i in 1 2 3; do
+            r=$(curl -s -o corpo.json -m 30 -w '%{http_code} %{time_total}' "$URL/api/v1/health" || true)
+            echo "$(date -u +%H:%M:%SZ) tentativa $i: HTTP ${r% *} em ${r#* }s"
+            if [ "${r% *}" = "200" ] && jq -ce '., (.status == "ok" and .data_source == "official")' corpo.json; then exit 0; fi
+            sleep 10
+          done
+          echo "::error::Radar ENEM: API indisponível ou sem os dados oficiais (3 falhas seguidas)"
+          exit 1
+      - name: Consulta de ponta a ponta
+        run: |
+          curl -sS --fail -m 60 -w '\nHTTP %{http_code} em %{time_total}s\n' "$URL/api/v1/analysis/percentile" \
+            -H 'content-type: application/json' -d '{"year":2023,"scores":{"MT":650}}'
