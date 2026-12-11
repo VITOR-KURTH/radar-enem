@@ -1,0 +1,22 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Zip extracted
+*.zip
+
+data/
+# Base sintética de demonstração do panorama (o .gitignore de panorama/ ignora o resto)
+!panorama/backend/data/
+# Testes
+.coverage
+
+# Connection string do data lake
+.env
