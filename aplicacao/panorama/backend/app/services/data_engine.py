@@ -25,6 +25,7 @@ from app.services.income_model import (
     GroupCount,
     band_of,
 )
+from app.services.notas_resumo import NotasResumo
 from app.services.statistics import compute_score_statistics
 
 logger = logging.getLogger(__name__)
@@ -615,14 +616,21 @@ class GoldEngine(DuckDBEngine):
     source_name = "official"
     dataset_version = "enem-pja3-gold"
 
-    def __init__(self, gold_path: str):
+    def __init__(self, gold_path: str, resumo: NotasResumo | None = None):
         import duckdb  # lazy import to keep demo mode lightweight
 
         self.duckdb = duckdb
         self.gold_path = Path(gold_path).resolve().as_posix()
         self._years: list[int] = []
         self._school_years: list[int] = []
+        self._totals: dict[int, int] = {}
         self._validate()
+        # Com o resumo pré-calculado, percentil, recorte por renda e limites de nota saem da
+        # memória; sem ele (ou se for de outra versão da gold), a consulta varre a gold.
+        if resumo and any(resumo.total(year, "MT") != n for year, n in self._totals.items()):
+            logger.error("Resumo das notas não corresponde à gold; ignorado. Rode o ETL de novo.")
+            resumo = None
+        self.resumo = resumo
 
     def _source(self) -> str:
         escaped = self.gold_path.replace("'", "''")
@@ -665,16 +673,66 @@ class GoldEngine(DuckDBEngine):
                     + ". Gere a gold novamente com o ETL atualizado."
                 )
             rows = con.execute(
-                f"""SELECT CAST(NU_ANO AS INTEGER), COUNT(TIPO_ESCOLA)
+                f"""SELECT CAST(NU_ANO AS INTEGER), COUNT(TIPO_ESCOLA),
+                    COUNT(NU_NOTA_MT) FILTER (WHERE IN_NOTA_ZERO IS NOT TRUE)
                 FROM {self._source()} WHERE NU_ANO IS NOT NULL GROUP BY 1 ORDER BY 1"""
             ).fetchall()
         if not rows:
             raise ValueError(f"Camada gold vazia: {self.gold_path}")
-        self._years = [int(year) for year, _ in rows]
-        self._school_years = [int(year) for year, with_school in rows if with_school > 0]
+        self._years = [int(year) for year, _, _ in rows]
+        self._school_years = [int(year) for year, with_school, _ in rows if with_school > 0]
+        self._totals = {int(year): int(n) for year, _, n in rows}
 
     def years(self) -> list[int]:
         return list(self._years)
+
+    def percentiles(self, year: int, scores: dict[str, float]) -> list[dict[str, Any]]:
+        if self.resumo is None:
+            return super().percentiles(year, scores)
+        self._ensure_year(year)
+        results = []
+        for area, score in scores.items():
+            dist = self.resumo.nacional[(year, area)]
+            std = dist.desvio_pop
+            results.append(
+                {
+                    "area": area,
+                    "label": AREA_LABELS[area],
+                    "score": score,
+                    "percentile": round(dist.percentil(score), 2),
+                    "z_score": round((score - dist.media) / std, 3) if std > 0 else None,
+                    "mean": round(dist.media, 2),
+                    "std": round(std, 2),
+                    "n": dist.n,
+                }
+            )
+        return results
+
+    def socioeconomic(self, year: int, area: str, dimension: str) -> list[dict[str, Any]]:
+        if self.resumo is None or dimension != "renda":
+            return super().socioeconomic(year, area, dimension)
+        self._ensure_year(year)
+        return [
+            {
+                "code": code,
+                "category": Q006_LABELS.get(code, code),
+                "n": n,
+                "mean": round(mean, 2),
+                "median": round(median, 2),
+                "std": round(std, 2) if std is not None else None,
+            }
+            for code, n, mean, median, std in self.resumo.renda.get((year, area), [])
+        ]
+
+    def score_ranges(self, year: int) -> dict[str, dict[str, float]]:
+        if self.resumo is None:
+            return super().score_ranges(year)
+        self._ensure_year(year)
+        ranges = self.resumo.limites(year)
+        return {area: ranges[area] for area in AREA_COLUMNS if area in ranges}
+
+    def healthcheck(self) -> dict[str, Any]:
+        return {**super().healthcheck(), "precomputed": self.resumo is not None}
 
 
 _engine_cache: dict[tuple[str, str, str, str], DataEngine] = {}
@@ -723,6 +781,24 @@ def _resolve_gold(settings: Settings) -> tuple[Settings, str]:
     return settings.model_copy(update={"gold_path": str(path)}), "azure"
 
 
+def _load_resumo(settings: Settings) -> NotasResumo | None:
+    """Resumo das notas do lake (se configurado) ou local; None mantém a varredura da gold."""
+    from app.services import lake
+
+    path = Path(settings.notas_resumo_path)
+    try:
+        if lake.lake_enabled(settings):
+            path = lake.sync_file(
+                settings,
+                settings.lake_notas_resumo_file,
+                Path(settings.lake_notas_resumo_cache_path),
+            )
+        return NotasResumo(path) if path.is_file() else None
+    except Exception as exc:
+        logger.error("Resumo das notas indisponível; as consultas vão varrer a gold. %s", exc)
+        return None
+
+
 def _build_engine(settings: Settings) -> DataEngine:
     mode = settings.normalized_data_mode
     parquet_candidates = discover_parquet_files(settings.parquet_glob)
@@ -732,7 +808,7 @@ def _build_engine(settings: Settings) -> DataEngine:
     if mode == "official":
         if gold_available:
             try:
-                engine = GoldEngine(settings.gold_path)
+                engine = GoldEngine(settings.gold_path, _load_resumo(settings))
                 logger.info("Fonte oficial (camada gold) selecionada: %s", settings.gold_path)
                 return engine
             except Exception as exc:
@@ -759,7 +835,7 @@ def _build_engine(settings: Settings) -> DataEngine:
 
     if gold_available:
         try:
-            engine = GoldEngine(settings.gold_path)
+            engine = GoldEngine(settings.gold_path, _load_resumo(settings))
             logger.info("Modo auto selecionou a camada gold do ETL: %s", settings.gold_path)
             return engine
         except Exception as exc:

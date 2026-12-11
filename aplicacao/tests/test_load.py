@@ -2,6 +2,7 @@ import duckdb
 
 from conftest import COLUNAS_ANTIGO, COLUNAS_PARTICIPANTES, COLUNAS_RESULTADOS, escrever_csv
 from enem_pja3.load.load import carregar_notas, carregar_perfil
+from enem_pja3.load.notas_resumo import carregar_resumo_notas
 from enem_pja3.load.resumo import carregar_resumo_perfil
 from enem_pja3.transform.transform import transformar
 
@@ -144,3 +145,16 @@ def test_resumo_harmoniza_perguntas_e_soma_o_total(dados):
         WHERE INDICADOR = 'computador' AND NU_ANO = 2018 AND RECORTE = 'renda' ORDER BY 1, 2
     """)
     assert cruzamento == [("ate_1", "nenhum", 2, None), ("mais_10", "dois_mais", 1, None)]
+
+
+def test_resumo_das_notas_conta_o_mesmo_que_a_gold(dados):
+    preparar_silver(dados)
+    notas = carregar_notas()
+    resumo = carregar_resumo_notas()
+    assert resumo == dados / "gold/enem_notas_resumo.parquet"
+
+    total_gold = consultar(notas, "SELECT count(NU_NOTA_MT) FROM ARQUIVO WHERE NOT IN_NOTA_ZERO")
+    total_resumo = consultar(resumo, "SELECT sum(N)::BIGINT FROM ARQUIVO WHERE AREA = 'MT'")
+    assert total_resumo == total_gold
+    # 2024 não liga renda à nota: a contagem existe, com a renda vazia
+    assert consultar(resumo, "SELECT RENDA_FAMILIAR, N FROM ARQUIVO WHERE NU_ANO = 2024 AND AREA = 'MT'") == [(None, 1)]

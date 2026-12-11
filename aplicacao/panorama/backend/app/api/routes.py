@@ -42,6 +42,8 @@ def health(engine: DataEngine = Depends(engine_dep)):
             "years": engine.years(),
             "available": payload.get("available", True),
             "duckdb": payload.get("duckdb", True),
+            # True = percentil e recorte por renda saem do resumo em memória, sem varrer a gold
+            "precomputed": payload.get("precomputed", False),
         }
     except Exception as exc:
         raise translate_error(exc) from exc
