@@ -14,7 +14,7 @@ logging.basicConfig(
 )
 log = logging.getLogger("radar")
 
-VERSAO = os.getenv("APP_VERSION", "v4")
+VERSAO = os.getenv("APP_VERSION", "v5")
 
 # Toda configuração vem de variáveis de ambiente (arquivo .env, fora do Git).
 # Nenhuma senha, URI de banco ou chave fica escrita no código.

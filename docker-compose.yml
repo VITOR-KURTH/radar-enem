@@ -1,10 +1,11 @@
-# Radar ENEM — Incrementos 4 e 5 (rede, segurança e observabilidade)
+# Radar ENEM v5 — ambiente de homologação (Incrementos 1 a 7). Produção: docs/ARQUITETURA.md
 #
 #  internet ──► proxy (8080, ÚNICA porta publicada)
 #                 │  frontend-net
-#                 ▼
-#               web_app (Flask/gunicorn) ── backend-net (internal) ──► calculadora (FastAPI)
-#                                                                  └─► db (PostgreSQL)
+#                 ├─► site (React estático)
+#                 ├─► api x2 (FastAPI + DuckDB) ── gold em volume somente leitura
+#                 └─► web_app (Flask/gunicorn) ── backend-net (internal) ──► calculadora (FastAPI)
+#                                                                        └─► db (PostgreSQL)
 #
 # Segredos vêm do arquivo .env (fora do Git). Modelo: .env.example
 name: radar-enem
@@ -25,15 +26,57 @@ services:
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/conf.d/default.conf:ro
     networks: [frontend-net]
-    depends_on: [web_app]
+    depends_on: [web_app, api, site]
     mem_limit: 64m
     cpus: 0.5
     restart: unless-stopped
 
+  # Interface do Radar ENEM (Panorama): arquivos estáticos gerados pelo Vite
+  site:
+    build: {context: aplicacao/panorama, dockerfile: frontend/Dockerfile}
+    image: radar-enem-site:v5
+    expose: ["80"]
+    networks: [frontend-net]
+    depends_on: [api]             # o nginx desta imagem resolve "backend" ao subir
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 64m
+    cpus: 0.5
+    restart: unless-stopped
+
+  # API analítica (percentil, z-score, recorte socioeconômico). Duas réplicas sem estado:
+  # o proxy distribui entre elas e, se uma cair, repete a requisição na outra.
+  api:
+    <<: *hardening
+    build: {context: aplicacao/panorama, dockerfile: backend/Dockerfile}
+    image: radar-enem-api:v5
+    user: "10001:10001"           # a imagem roda como root por padrão
+    command: ["uvicorn", "app.main:app", "--app-dir", "backend", "--host", "0.0.0.0", "--port", "8000", "--no-server-header"]
+    environment:
+      PANORAMA_ENV: production
+      PANORAMA_DATA_MODE: official   # sem a gold a API não sobe, em vez de servir dados sintéticos
+      PANORAMA_GOLD_PATH: /gold/enem_notas.parquet
+      PANORAMA_NOTAS_RESUMO_PATH: /gold/enem_notas_resumo.parquet
+      PANORAMA_POPULATION_PATH: /gold/enem_perfil_resumo.parquet
+    volumes:
+      - ${ENEM_GOLD_DIR:-./aplicacao/data/gold}:/gold:ro
+    expose: ["8000"]
+    networks:
+      frontend-net:
+        aliases: [backend]
+    deploy:
+      replicas: 2
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health', timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+    mem_limit: 768m
+    cpus: 1.0
+
   web_app:
     <<: *hardening
     build: .
-    image: radar-enem-web:v4
+    image: radar-enem-web:v5
     container_name: radar-web
     env_file: .env                # APP_VERSION, LOG_LEVEL, WEB_CONCURRENCY, CALCULADORA_URL, DATABASE_URL
     expose: ["5000"]              # sem "ports:": só o proxy alcança
@@ -53,7 +96,7 @@ services:
 
   calculadora:
     <<: *hardening
-    image: radar-enem-web:v4      # mesma imagem, outro processo
+    image: radar-enem-web:v5      # mesma imagem, outro processo
     container_name: radar-calculadora
     command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
     expose: ["8000"]

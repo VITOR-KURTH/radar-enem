@@ -9,7 +9,9 @@ BASE_URL = os.getenv("BASE_URL", "http://localhost:8080")   # proxy do compose
 REQS = int(os.getenv("REQS", "200"))
 THREADS = int(os.getenv("THREADS", "10"))
 # Rotas válidas (2xx), inválidas (4xx) e a rota que consulta o banco
-ROTAS = ["/health", "/", "/rota-inexistente-404", "/api/estatisticas", "/nota/650"]
+# (a v5 serve a interface em "/", que devolve 200 para qualquer caminho; o 404 vem da API)
+ROTAS = ["/health", "/", "/api/v1/rota-inexistente-404", "/api/estatisticas", "/nota/650", "/api/v1/health",
+         "/api/v1/analysis/socioeconomic?year=2023&area=MT&dimension=renda"]
 
 def chamar(i):
     rota = ROTAS[i % len(ROTAS)]
