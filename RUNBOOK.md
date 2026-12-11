@@ -191,7 +191,7 @@ Validar sempre com `curl -i http://localhost:8080/health` (200) e `docker ps` (`
 
 | Dado | Como é preservado | Como recuperar |
 |---|---|---|
-| PostgreSQL | `sh scripts/backup.sh`: dump + sha256 em `backups/`, 7 dias. Diário: `0 3 * * * cd <repo> && sh scripts/backup.sh` | `sh scripts/restaurar.sh backups/<arquivo>.dump` |
+| PostgreSQL | `sh scripts/backup.sh`: dump + sha256 em `backups/`, guarda 7 dias. Para agendar todo dia às 3h: `0 3 * * * cd <repo> && sh scripts/backup.sh` | `sh scripts/restaurar.sh backups/<arquivo>.dump` |
 | Gold | lake (3 cópias, LRS) + cópia local; o backup grava o sha256 dos arquivos | baixar do lake, ou rodar o ETL a partir da silver |
 | Bronze / silver | lake; o zip é público no INEP | `uv run enem-pja3` em `aplicacao/` |
 | Código e configuração | GitHub e clones | `git clone` |

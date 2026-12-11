@@ -26,5 +26,5 @@ Serviço: **Azure Data Lake Storage Gen2**, conta `stpanoramaenem` (StorageV2, H
 
 ## PostgreSQL (homologação)
 
-`radar-db` guarda o esquema `analytics` do Mini Radar no volume `radar-pgdata`. Backup diário com
-`scripts/backup.sh` (7 dias) e restauração com `scripts/restaurar.sh`. Detalhes no `RUNBOOK.md`.
+`radar-db` guarda o esquema `analytics` do Mini Radar no volume `radar-pgdata`. Backup com
+`scripts/backup.sh` (guarda 7 dias; agendamento diário por cron no `RUNBOOK.md`) e restauração com `scripts/restaurar.sh`. Detalhes no `RUNBOOK.md`.

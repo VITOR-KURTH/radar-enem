@@ -61,9 +61,9 @@ flowchart LR
 | Alternativa | Custo/mês | Decisão |
 |---|---|---|
 | **Serverless / PaaS (Vercel) + armazenamento de objetos (Azure)** | ~US$ 0 a 0,20 | **Escolhida.** Uso em picos (divulgação de notas) e ocioso no resto: escala a zero, HTTPS e CDN prontos, sem servidor para manter |
-| VM (EC2/Azure VM) com Docker Compose | ~US$ 15 a 25 | Descartada: paga 24/7, e patch, TLS, firewall e backup do SO ficam com o grupo |
+| VM no Azure com Docker Compose (B1ms a B2s, `chilecentral`) | US$ 21 a 42, sem disco e IP | Descartada: paga 24/7, e patch, TLS, firewall e backup do SO ficam com o grupo |
 | AWS completa (ALB, EC2, RDS, bastion, NAT) | US$ 59 a 119 | Descartada: plano das Aulas 11 a 13, superdimensionado (`FINOPS.md`) |
-| Banco gerenciado para as notas | a partir de ~US$ 14 | Descartada: os dados só mudam uma vez por ano; Parquet + DuckDB atende sem servidor de banco |
+| Banco gerenciado para as notas | a partir de US$ 17 (PostgreSQL B1ms no Azure, sem disco) | Descartada: os dados só mudam uma vez por ano; Parquet + DuckDB atende sem servidor de banco |
 
 O lake ficou no Azure porque o grupo tem crédito Azure for Students; `chilecentral` é a região
 permitida na assinatura mais perto da Vercel `gru1`.
@@ -85,6 +85,6 @@ permitida na assinatura mais perto da Vercel `gru1`.
   (280 MiB) do lake e demora mais de 10 s.
 - **Validade do SAS:** quando a chave do lake vence, as instâncias novas perdem os dados. O
   responsável precisa registrar o vencimento e renovar antes.
-- **Limite de 250 MB por função:** o pacote da API não leva `pyarrow` nem `requests`.
+- **Limite de tamanho do pacote da função** (500 MB em Python): a API não leva `pyarrow` nem `requests`.
 - **Logs de 1 hora no plano gratuito:** em incidente, copiar os logs primeiro.
 - **Plano Hobby é só para uso não comercial.**
