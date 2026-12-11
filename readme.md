@@ -1,3 +1,39 @@
+# Radar ENEM — Computação em Nuvem
+
+- **Aplicação no ar:** https://panorama-enem.vercel.app
+- **Health check:** https://panorama-enem.vercel.app/api/v1/health
+- **Operação (deploy, logs, backup, "o que fazer quando cair"):** [RUNBOOK.md](RUNBOOK.md)
+
+| Documento | Conteúdo |
+|---|---|
+| [docs/ARQUITETURA.md](docs/ARQUITETURA.md) | diagrama final, justificativa dos serviços, SPOF e riscos |
+| [docs/SEGURANCA_IAM.md](docs/SEGURANCA_IAM.md) | segredos, portas, matriz de permissões e pendências |
+| [docs/ARMAZENAMENTO.md](docs/ARMAZENAMENTO.md) | camadas de dados, volumetria, retenção e custo |
+| [docs/DESEMPENHO.md](docs/DESEMPENHO.md) | experimento antes × depois |
+| [docs/FINOPS.md](docs/FINOPS.md) | custos e controle de ociosidade |
+
+## Como rodar
+
+```bash
+cp .env.example .env            # preencher; senhas com: openssl rand -hex 16
+sh scripts/instalar-hooks.sh    # bloqueia commit com segredo
+docker compose up -d --build    # http://localhost:8080
+```
+
+A API precisa da camada gold em `aplicacao/data/gold/` (RUNBOOK, seção 2).
+
+## Versões por incremento
+
+| Versão | Incrementos | Commits | O que entrou |
+|---|---|---|---|
+| v1 | 1 e 2 | `e841e58` | Mini Radar em Flask e Docker |
+| v2 | 2 | `24d10f1`, `bb390e5` | calculadora FastAPI, Compose e testes de carga |
+| v3 | 2 e 3 | `8a55ce3`, `96829ca`, `c26a54e` | health check, RUNBOOK e primeiro backup |
+| v4 | 4 e 5 | `560fd03` a `81ac18d` | rede interna, PostgreSQL, menor privilégio, gitleaks e observabilidade |
+| v5 | 3, 6 e 7 | `1a62d60` em diante | aplicação final (`aplicacao/`, com o histórico), pré-cálculo, réplicas, backup testado e monitor |
+
+---
+
 ## Do código ao serviço 
 ## Mini Radar ENEM com Python e Docker 
 
